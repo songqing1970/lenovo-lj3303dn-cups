@@ -1,0 +1,99 @@
+# 联想 LJ3303DN 多节点 CUPS 接入（PDF → PCL-XL）
+
+把这个办公室激光打印机接进一堆 Linux 节点，并让「本机写 HTML → 本机渲染 → 本机打印」整条链路出竖版 A4 纸。
+
+- 设备：Lenovo LJ3303DN / LJ3803DN Series，设备名 `LEN30-XXXX`，固定 IP `192.168.xx.116`（IPP 631 / RAW 9100）
+- 设备能力：`PCL / PCLXL / PostScript / SPL / image/urf / text-plain / octet-stream`，**不含 PDF**
+- 队列名：`Lenovo_LJ3303DN`（六台机器统一）
+
+## 一、问题与根因
+
+PDF 直接透传给设备 → 整页顺时针转 90°、右边被裁掉，表现为「横着、没头没尾」。原因是设备自带的 PDF 解释器残缺，而不是 PDF 自身有问题（两代渲染器 595.276×841.89pt 与 594.96×841.92pt、Page rot 均为 0，PPD 逐行比对也一致）。
+
+反向验证：向设备直接提交 `document-format=application/pdf` 会被当场拒绝 `client-error-document-format-not-supported`；设备 `document-format-supported` 里根本没有 PDF。
+
+## 二、方案
+
+不再让 PDF 进入设备。每台节点在本机 CUPS 里插一段过滤链：
+
+```
+文档 → (weasyprint/chrome 等) PDF → CUPS 过滤器 gs-pclx → PCL-XL 600dpi → ipp://192.168.xx.116/ipp/print → 出纸
+```
+
+过滤器就一段 ghostscript：`-sDEVICE=pxlmono -r600 -sPAPERSIZE=a4`。
+
+## 三、快速开始（任意 Debian 12/13 节点）
+
+```bash
+sudo ./scripts/install-node.sh          # 装打印栈 + 渲染栈 + 建队列
+./scripts/verify.sh                     # 校验设备能力、打印测试页、核对回执
+```
+
+装完即可用：
+
+```bash
+weasyprint report.html report.pdf
+lp -d Lenovo_LJ3303DN -o media=A4 report.pdf
+```
+
+## 四、已接入节点（2026-12-04 实测）
+
+| 节点 | 主机 | 内网 | tailnet | 网络到打印机 | 实测作业 | 页数 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 108 | node-108 | 192.168.xx.142 / .164 | 100.xx.xx.108 | 直连 | 108全链路报告 | 1 |
+| 616 | node-616 | 192.168.xx.6 | 100.xx.xx.6 | 直连 | 616全链路测试报告 | 2 |
+| 86 | node-86 | 192.168.xx.2 | 100.xx.xx.86 | 直连 | 86全链路报告 | 4 |
+| L480 | node-L480 | — | — | 新队列直连 | L480直连-第1页 | 1 |
+| 87 | node-87 | 192.168.xx.118 | 100.xx.xx.87 | 直连 | 87打印测试页 | 1 |
+| 89 | node-89 | 192.168.xx.124 | 100.xx.xx.89 | 经 216 整段 SNAT + tailscale | 89全链路报告 | 1 |
+
+全部作业设备回执 `job-state=completed` 且 `job-impressions-completed` 等于实际页数，出纸竖版、中文完整、边框方正。
+
+## 五、验收判据
+
+1. `/var/log/cups/error_log` 出现 `gs-pclx (application/vnd.cups-pdf to printer/Lenovo_LJ3303DN/application/vnd.hp-PCLXL, cost 0)`
+2. 设备 `Get-Jobs` 回执 `job-state=completed`、`job-impressions-completed = 页数`
+3. 肉眼：中文标题完整、页面边框方正、TOP 在上端而不是竖排到左侧
+
+## 六、仓库结构
+
+```
+scripts/install-node.sh     一键装栈并建队列（幂等，可重复跑）
+scripts/gs-pclx             CUPS 过滤器（PDF → PCL-XL 600dpi A4）
+scripts/verify.sh           能力探测 + 队列检查 + 测试页打印 + 回执核对
+docs/01-根因分析.md          为什么必须本机转 PCL-XL
+docs/02-统一接入方案.md      队列/PPD/过滤链的具体做法
+docs/03-排障手册.md          试过并且做不通的路，别再重试
+docs/04-网络与SNAT.md        跨网段节点（89）经 OpenWrt 网关的整段伪装
+docs/05-节点清单.md          六台机器的实际配置与测试记录
+reports/report.html          全链路测试页模板（中文，含 TOP/BOTTOM 方向标）
+```
+
+## 七、注意
+
+- 队列 URI 写死 `192.168.xx.116`，机器搬离这个网段就打不了。跨网要用网关 SNAT（见 `docs/04`）或现场 VPN，或改用共享队列（在一台常在线节点上开 `Share printers`，其它机器连 `ipp://<该节点>:631/printers/Lenovo_LJ3303DN`）。
+- 设备不支持 IPP `Resume-Printer`，缺纸/卡纸只能现场处理；出纸托盘满会报 `output-area-full`。
+- 别用 `-m everywhere` + `image/urf` 直通，设备会拒收作业。
+
+## 八、已打印的实测 PDF
+
+`reports/printed/` 里是各节点 2026-12-04 实际出纸的那一版文件，不是事后重渲的：
+
+- `108全链路测试报告.pdf`（impressions=1）
+- `616全链路测试报告.pdf`（impressions=2）
+- `联想LJ3303DN接入86全链路报告_PCL版.pdf`（impressions=4）
+- `87测试页.pdf`（中文 TOP/BOTTOM 方向页，impressions=1）
+- `89全链路测试报告.pdf`（经 216 SNAT + tailscale，impressions=1）
+
+判读方法：竖版 A4、中文标题完整、TOP 在页面上方即为方向正确。
+
+## 关于脱敏
+
+本仓库为公开发布，所有内网地址已按以下规则遮蔽，主机名改成了节点编号：
+
+- `192.168.x.y` → `192.168.xx.y`（隐去网段）
+- tailnet `100.a.b.c` → `100.xx.xx.c`（隐去中间两段）
+- 各节点主机名 → `node-108` / `node-616` / `node-L480` 这样的节点编号
+- 打印机设备序列号 → `LEN30-XXXX`
+
+原理、命令、排障思路全部保留，照着做仍然能复现；只是对外不暴露具体网段。

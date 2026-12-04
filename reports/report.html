@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>全链路打印测试页</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm; }
+  body { font-family: "Noto Sans CJK SC", "PingFang SC", sans-serif; font-size: 10.5pt; line-height: 1.6; color: #222; }
+  h1 { font-size: 20pt; margin: 0 0 6pt; }
+  h2 { font-size: 13pt; border-left: 4px solid #2b6cb0; padding-left: 8pt; margin: 14pt 0 8pt; }
+  table { width: 100%; border-collapse: collapse; font-size: 10pt; }
+  th, td { border: 1px solid #c8d2de; padding: 5pt 7pt; }
+  th { background: #e8eff8; text-align: left; }
+  .edge { text-align: center; font-size: 22pt; font-weight: bold; letter-spacing: 3pt; padding: 8pt 0; border: 2px dashed #666; margin: 8pt 0; }
+</style>
+</head>
+<body>
+
+<div class="edge">&uarr; 上边 TOP</div>
+
+<h1>全链路打印测试页</h1>
+<p>本页由本机撰写 HTML、本机渲染 PDF、本机 CUPS 提交，经 gs-pclx 转 PCL-XL 600dpi 后送 Lenovo LJ3303DN（192.168.xx.116）出纸。</p>
+
+<h2>一、本机环境</h2>
+<table>
+  <tr><th>项目</th><th>值</th></tr>
+  <tr><td>主机名</td><td>{{HOSTNAME}}</td></tr>
+  <tr><td>队列</td><td>Lenovo_LJ3303DN → ipp://192.168.xx.116/ipp/print</td></tr>
+  <tr><td>渲染链</td><td>WeasyPrint → PDF → gs-pclx（pxlmono 600dpi A4）→ PCL-XL</td></tr>
+</table>
+
+<h2>二、怎么看这张纸</h2>
+<p>中文标题完整、页面边框方正、「TOP」在上端而不是竖排到左侧，即为方向正确。若纸张横置且右侧内容缺失，说明 PDF 又被透传进了设备，检查 PPD 里的 gs-pclx 过滤行。</p>
+
+<div class="edge">&darr; 下边 BOTTOM</div>
+
+</body>
+</html>

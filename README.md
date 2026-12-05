@@ -4,7 +4,7 @@
 
 - 设备：Lenovo LJ3303DN / LJ3803DN Series，设备名 `LEN30-XXXX`，固定 IP `192.168.xx.116`（IPP 631 / RAW 9100）
 - 设备能力：`PCL / PCLXL / PostScript / SPL / image/urf / text-plain / octet-stream`，**不含 PDF**
-- 队列名：`Lenovo_LJ3303DN`（六台机器统一）
+- 队列名：`Lenovo_LJ3303DN`（八台机器统一）
 
 ## 一、问题与根因
 
@@ -36,7 +36,7 @@ weasyprint report.html report.pdf
 lp -d Lenovo_LJ3303DN -o media=A4 report.pdf
 ```
 
-## 四、已接入节点（2026-12-04 实测）
+## 四、已接入节点（2026-12-04 六台 + 2026-12-05 追加两台）
 
 | 节点 | 主机 | 内网 | tailnet | 网络到打印机 | 实测作业 | 页数 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -46,8 +46,12 @@ lp -d Lenovo_LJ3303DN -o media=A4 report.pdf
 | L480 | node-L480 | — | — | 新队列直连 | L480直连-第1页 | 1 |
 | 87 | node-87 | 192.168.xx.118 | 100.xx.xx.87 | 直连 | 87打印测试页 | 1 |
 | 89 | node-89 | 192.168.xx.124 | 100.xx.xx.89 | 经 216 整段 SNAT + tailscale | 89全链路报告 | 1 |
+| E470 | node-E470 | 192.168.xx.132 | 100.xx.xx.61 | 静态路由经 05（192.168.xx.254） | 测试页 | 1 |
+| 08 | node-08 | 192.168.xx.120 | 100.xx.xx.21 | 静态路由经 05（192.168.xx.254） | 测试页 | 1 |
 
 全部作业设备回执 `job-state=completed` 且 `job-impressions-completed` 等于实际页数，出纸竖版、中文完整、边框方正。
+
+最后两台与打印机不在同一网段：它们在 `192.168.xx.0/24` 里，用同段内已能到达打印机的 05 做 LAN 网关，而不是启用 tailscale 的 accept-routes，详见 `docs/04`。
 
 ## 五、验收判据
 
@@ -64,14 +68,16 @@ scripts/verify.sh           能力探测 + 队列检查 + 测试页打印 + 回�
 docs/01-根因分析.md          为什么必须本机转 PCL-XL
 docs/02-统一接入方案.md      队列/PPD/过滤链的具体做法
 docs/03-排障手册.md          试过并且做不通的路，别再重试
-docs/04-网络与SNAT.md        跨网段节点（89）经 OpenWrt 网关的整段伪装
-docs/05-节点清单.md          六台机器的实际配置与测试记录
+docs/04-网络与SNAT.md        跨网段节点（89）整段伪装；同网段节点（E470/08）经 LAN 网关静态路由
+docs/05-节点清单.md          八台机器的实际配置与测试记录
 reports/report.html          全链路测试页模板（中文，含 TOP/BOTTOM 方向标）
 ```
 
 ## 七、注意
 
 - 队列 URI 写死 `192.168.xx.116`，机器搬离这个网段就打不了。跨网要用网关 SNAT（见 `docs/04`）或现场 VPN，或改用共享队列（在一台常在线节点上开 `Share printers`，其它机器连 `ipp://<该节点>:631/printers/Lenovo_LJ3303DN`）。
+  另一种低成本做法：找一个同段、已能到打印机的机器做转发网关，在客户端加静态路由指向它（`docs/04` 有完整步骤）。前提是网关机 `net.ipv4.ip_forward=1`。
+- 不要拿 tailnet 地址当下一条跳：`ip route add ... via 100.xx.xx.x dev tailscale0` 会报 `Nexthop has invalid gateway`，加 `onlink` 后内核虽然接受，但 tailscaled 不认识该目的段，包全部丢弃。
 - 设备不支持 IPP `Resume-Printer`，缺纸/卡纸只能现场处理；出纸托盘满会报 `output-area-full`。
 - 别用 `-m everywhere` + `image/urf` 直通，设备会拒收作业。
 

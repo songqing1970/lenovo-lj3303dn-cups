@@ -34,6 +34,8 @@ sudo ./scripts/install-node.sh          # 装打印栈 + 渲染栈 + 建队列
 ```bash
 weasyprint report.html report.pdf
 lp -d Lenovo_LJ3303DN -o media=A4 report.pdf
+# 双面（长边翻转）
+lp -d Lenovo_LJ3303DN -o media=A4 -o Duplex=DuplexNoTumble report.pdf
 ```
 
 ## 四、已接入节点（2026-12-04 六台 + 2026-12-05 追加两台）
@@ -58,22 +60,39 @@ lp -d Lenovo_LJ3303DN -o media=A4 report.pdf
 1. `/var/log/cups/error_log` 出现 `gs-pclx (application/vnd.cups-pdf to printer/Lenovo_LJ3303DN/application/vnd.hp-PCLXL, cost 0)`
 2. 设备 `Get-Jobs` 回执 `job-state=completed`、`job-impressions-completed = 页数`
 3. 肉眼：中文标题完整、页面边框方正、TOP 在上端而不是竖排到左侧
+4. 双面作业额外看纸：第 2 页是否印在第 1 页背面（设备不把 `sides` 当可查询作业属性，回执不可作依据）
 
-## 六、仓库结构
+## 六、双面打印（2026-12-06）
+
+设备其实支持自动双面：`sides-supported = one-sided, two-sided-long-edge, two-sided-short-edge`，但 `sides-default = one-sided`。
+
+之前一直单面的原因是过滤器：老版 `gs-pclx` 只读 `$6`（输入文件）、不读 `$5`（作业选项串），也从不给 gs 传 `-dDuplex`，所以 `lp -o Duplex=DuplexNoTumble` 在 CUPS 里是对的，到过滤器这层被吞掉。
+
+修法：过滤器解析 `$5` 里的 `Duplex=DuplexNoTumble` / `sides=two-sided-long-edge`（及短边对应值），对应加 `-dDuplex=true -dTumble=false|true`。PPD 不用改，`Duplex` 选项本来就在里面。已发布版见 `scripts/gs-pclx`，排查过程与验证方法见 `docs/06-双面打印.md`。
+
+```bash
+lp -d Lenovo_LJ3303DN -o media=A4 -o Duplex=DuplexNoTumble report.pdf   # 长边
+lp -d Lenovo_LJ3303DN -o media=A4 -o Duplex=DuplexTumble  report.pdf   # 短边
+```
+
+队列默认仍是单面（`*DefaultDuplex: None`）。要整体改成默认双面可执行 `lpoptions -p Lenovo_LJ3303DN -o Duplex=DuplexNoTumble`。
+
+## 七、仓库结构
 
 ```
 scripts/install-node.sh     一键装栈并建队列（幂等，可重复跑）
-scripts/gs-pclx             CUPS 过滤器（PDF → PCL-XL 600dpi A4）
+scripts/gs-pclx             CUPS 过滤器（PDF → PCL-XL 600dpi A4，含双面选项解析）
 scripts/verify.sh           能力探测 + 队列检查 + 测试页打印 + 回执核对
 docs/01-根因分析.md          为什么必须本机转 PCL-XL
 docs/02-统一接入方案.md      队列/PPD/过滤链的具体做法
 docs/03-排障手册.md          试过并且做不通的路，别再重试
 docs/04-网络与SNAT.md        跨网段节点（89）整段伪装；同网段节点（E470/08）经 LAN 网关静态路由
 docs/05-节点清单.md          八台机器的实际配置与测试记录
+docs/06-双面打印.md          设备双面能力、过滤器缺口的根因与修法、部署进度
 reports/report.html          全链路测试页模板（中文，含 TOP/BOTTOM 方向标）
 ```
 
-## 七、注意
+## 八、注意
 
 - 队列 URI 写死 `192.168.xx.116`，机器搬离这个网段就打不了。跨网要用网关 SNAT（见 `docs/04`）或现场 VPN，或改用共享队列（在一台常在线节点上开 `Share printers`，其它机器连 `ipp://<该节点>:631/printers/Lenovo_LJ3303DN`）。
   另一种低成本做法：找一个同段、已能到打印机的机器做转发网关，在客户端加静态路由指向它（`docs/04` 有完整步骤）。前提是网关机 `net.ipv4.ip_forward=1`。
@@ -81,7 +100,7 @@ reports/report.html          全链路测试页模板（中文，含 TOP/BOTTOM 
 - 设备不支持 IPP `Resume-Printer`，缺纸/卡纸只能现场处理；出纸托盘满会报 `output-area-full`。
 - 别用 `-m everywhere` + `image/urf` 直通，设备会拒收作业。
 
-## 八、已打印的实测 PDF
+## 九、已打印的实测 PDF
 
 `reports/printed/` 里是各节点 2026-12-04 实际出纸的那一版文件，不是事后重渲的：
 

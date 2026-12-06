@@ -2,9 +2,23 @@
 # CUPS 过滤器：application/vnd.cups-pdf -> application/vnd.hp-PCLXL
 # 安装位置：/usr/lib/cups/filter/gs-pclx（755，属主 root）
 # 作用：本机用 ghostscript 把 PDF 转成设备原生 PCL-XL，避免 PDF 进设备后被旋转 90° 并裁边。
-# 参数约定：CUPS 过滤器第 6 个参数（$6）是输入文件；输出直接写到 stdout。
+# 参数约定：CUPS 过滤器第 5 个参数（$5）是作业选项串，第 6 个参数（$6）是输入文件；输出写到 stdout。
+# 双面：设备支持双面，但 gs 必须显式收到 -dDuplex，否则无论队列/PPD 怎么选都会出单面。
 
 FILE="$6"
+OPTS="$5"
+DUP=""
+TUMBLE=""
+
+for o in $OPTS; do
+  case "$o" in
+    Duplex=DuplexNoTumble|sides=two-sided-long-edge)
+      DUP="-dDuplex=true"; TUMBLE="-dTumble=false";;
+    Duplex=DuplexTumble|sides=two-sided-short-edge)
+      DUP="-dDuplex=true"; TUMBLE="-dTumble=true";;
+  esac
+done
+
 [ -z "$FILE" ] && FILE="-"
 OUT=$(mktemp /tmp/gspclx.XXXXXX)
 
@@ -12,6 +26,7 @@ gs -q -dNOPAUSE -dBATCH -dSAFER \
    -sDEVICE=pxlmono \
    -r600 \
    -sPAPERSIZE=a4 \
+   $DUP $TUMBLE \
    -sOutputFile="$OUT" \
    "$FILE" >/dev/null 2>&1 || { rm -f "$OUT"; exit 1; }
 
